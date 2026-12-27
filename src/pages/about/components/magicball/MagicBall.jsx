@@ -2,9 +2,9 @@
 
 import * as THREE from 'three';
 
-import { Environment, Sphere, Text, View, useTexture } from '@react-three/drei';
-import { createPortal, extend, useFrame } from '@react-three/fiber';
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Environment, Sphere, View, useTexture } from '@react-three/drei';
+import { extend, useFrame } from '@react-three/fiber';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import PropTypes from 'prop-types';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -13,54 +13,59 @@ extend({ RoundedBoxGeometry });
 
 const DEFAULT_ITERATIONS = 48;
 const DEFAULT_SMOOTHING = 0.02;
-const DEFAULT_RAY_DIR_POS = { x: 0, y: 0, z: 0 };
-const DEFAULT_RAY_ORIG_POS = { x: 0, y: 0, z: 0 };
+const DEFAULT_RAY_DIR_POS = new THREE.Vector3(0, 0, 0);
+const DEFAULT_RAY_ORIG_POS = new THREE.Vector3(0, 0, 0);
+const TEXT_CANVAS_SIZE = 512;
+const CAMERA_VISIBLE_HEIGHT = 2 * 5 * Math.tan(THREE.MathUtils.degToRad(75 / 2));
 
-function useRenderTargetTexture() {
-  const camera = useRef();
-  const mesh = useRef();
+function useTextTexture(text, isSphere) {
+  const texture = useMemo(() => {
+    if (typeof document === 'undefined') return null;
 
-  const [scene, target] = useMemo(() => {
-    if (typeof window !== 'undefined') {
-      const scene = new THREE.Scene();
-      const target = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight);
-      return [scene, target];
-    }
-    return [null, null];
-  }, []);
+    const canvas = document.createElement('canvas');
+    canvas.width = TEXT_CANVAS_SIZE;
+    canvas.height = TEXT_CANVAS_SIZE;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
 
+    ctx.clearRect(0, 0, TEXT_CANVAS_SIZE, TEXT_CANVAS_SIZE);
+    ctx.save();
+    ctx.translate(TEXT_CANVAS_SIZE / 2, TEXT_CANVAS_SIZE / 2);
+    ctx.scale(0.7, 1.5);
+
+    const fontSize = Math.round(((isSphere ? 1 : 0.8) / CAMERA_VISIBLE_HEIGHT) * TEXT_CANVAS_SIZE);
+    ctx.font = `400 ${fontSize}px "Roboto", "Helvetica Neue", Arial, sans-serif`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+
+    const canvasTexture = new THREE.CanvasTexture(canvas);
+    canvasTexture.wrapS = THREE.RepeatWrapping;
+    canvasTexture.wrapT = THREE.RepeatWrapping;
+    canvasTexture.minFilter = THREE.LinearFilter;
+    canvasTexture.magFilter = THREE.LinearFilter;
+    canvasTexture.needsUpdate = true;
+    return canvasTexture;
+  }, [text, isSphere]);
 
   useEffect(() => {
     return () => {
-      target?.dispose();
+      texture?.dispose();
     };
-  }, [target]);
+  }, [texture]);
 
-  useFrame(({ clock, gl }) => {
-    const time = clock.getElapsedTime();
-    if (camera.current && mesh.current && target && scene) {
-      mesh.current.rotation.y = time;
-
-      const prevTarget = gl.getRenderTarget();
-      const prevScissor = gl.getScissorTest();
-      gl.setScissorTest(false);
-      gl.setRenderTarget(target);
-      gl.render(scene, camera.current);
-      gl.setRenderTarget(prevTarget);
-      gl.setScissorTest(prevScissor);
-    }
-  });
-
-  return { camera, mesh, scene, texture: target?.texture };
+  return texture;
 }
-
-
 
 export default function MagicBall({ roughness, color, isSphere, text }) {
   return (
-    <View>
+    <View style={{ width: '100%', height: '100%' }}>
       <Suspense fallback={null}>
         <Marble roughness={roughness} color={color} isSphere={isSphere} text={text} />
+      </Suspense>
+      <Suspense fallback={null}>
         <Environment files={isSphere ? '/other/warehouse.hdr' : '/other/studio_small_09_1k.hdr'} blur={1} />
       </Suspense>
     </View>
@@ -68,30 +73,24 @@ export default function MagicBall({ roughness, color, isSphere, text }) {
 }
 
 function Marble({ roughness, color, isSphere, text }) {
-  const { camera, mesh, scene, texture } = useRenderTargetTexture();
+  const mesh = useRef();
+  const texture = useTextTexture(text, isSphere);
 
-  return (
-    <>
-      <perspectiveCamera aspect={1} far={20} fov={75} near={1} position={[0, 0, 5]} ref={camera} />
-      {isSphere ? (
-        <Sphere args={[1.8, 32, 32]} ref={mesh}>
-          <MagicMarbleMaterial isSphere={isSphere} texture={texture} color={color} roughness={roughness} />
-          {/* <meshStandardMaterial attach="material" map={colorMap} normalMap={normalMap} /> */}
-        </Sphere>
-      ) : (
-        <mesh ref={mesh}>
-          <roundedBoxGeometry attach="geometry" args={[2.7, 2.7, 2.7, 7, 0.2]} />
-          <MagicMarbleMaterial isSphere={isSphere} texture={texture} color={color} roughness={roughness} />
-        </mesh>
-      )}
-      {scene &&
-        createPortal(
-        <Text scale={[0.7, 1.5, 1]} fontSize={isSphere ? 1 : 0.8}>
-          {text}
-        </Text>,
-        scene,
-        )}
-    </>
+  useFrame(({ clock }) => {
+    if (mesh.current) {
+      mesh.current.rotation.y = clock.getElapsedTime();
+    }
+  });
+
+  return isSphere ? (
+    <Sphere args={[1.8, 32, 32]} ref={mesh}>
+      <MagicMarbleMaterial isSphere={isSphere} texture={texture} color={color} roughness={roughness} />
+    </Sphere>
+  ) : (
+    <mesh ref={mesh}>
+      <roundedBoxGeometry attach="geometry" args={[2.7, 2.7, 2.7, 7, 0.2]} />
+      <MagicMarbleMaterial isSphere={isSphere} texture={texture} color={color} roughness={roughness} />
+    </mesh>
   );
 }
 
@@ -190,48 +189,58 @@ function MagicMarbleMaterial({ roughness, color, texture, isSphere }) {
     smoothing: { value: smoothing },
     rayDirPos: { value: rayDirPos },
     rayOrigPos: { value: rayOrigPos },
-    uRepeats: { value: isSphere ? { x: 5, y: 4 } : { x: 1, y: 1 } },
+    uRepeats: { value: new THREE.Vector2(isSphere ? 5 : 1, isSphere ? 4 : 1) },
     uTextSpeed: { value: 0.3 },
     uHasTexture: { value: !!texture },
     uTexture: { value: texture },
     uUseTextAnimation: { value: true },
   }));
 
+  useEffect(() => {
+    uniforms.volumeColor.value.set(color);
+    uniforms.baseMap.value = baseMap;
+    uniforms.heightVolumeMap.value = heightVolumeMap;
+    uniforms.uRepeats.value.set(isSphere ? 5 : 1, isSphere ? 4 : 1);
+    uniforms.uHasTexture.value = !!texture;
+    uniforms.uTexture.value = texture;
+  }, [uniforms, color, baseMap, heightVolumeMap, isSphere, texture]);
+
   useFrame(({ clock }) => {
     uniforms.time.value = 1 + clock.elapsedTime * 0.05;
     uniforms.uTime.value = clock.elapsedTime;
   });
 
-   const onBeforeCompile = (shader) => {
-     shader.uniforms = { ...shader.uniforms, ...uniforms };
+  const onBeforeCompile = useCallback(
+    (shader) => {
+      shader.uniforms = { ...shader.uniforms, ...uniforms };
 
-     shader.vertexShader = /* glsl */ `
+      shader.vertexShader = /* glsl */ `
       varying vec3 v_pos;
       varying vec3 v_dir;
       varying vec2 vUv;
 
     ${shader.vertexShader}`;
 
-     shader.vertexShader = shader.vertexShader.replace(
-      /void main\(\) {/,
-      (match) =>
-        `${
-          match
-          /* glsl */
-        }
+      shader.vertexShader = shader.vertexShader.replace(
+        /void main\(\) {/,
+        (match) =>
+          `${
+            match
+            /* glsl */
+          }
         vUv = uv;
         vNormal = normal;
 
-        vec3 cameraPositionLocal = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
+        vec3 cameraPositionLocal = transpose(mat3(modelMatrix)) * (cameraPosition - modelMatrix[3].xyz);
         v_pos = position;
         v_dir = normalize(position - cameraPositionLocal);
 
         vec3 newPosition = position;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(newPosition, 1.0);
         `,
-    );
+      );
 
-     shader.fragmentShader = /* glsl */ `
+      shader.fragmentShader = /* glsl */ `
       #define FLIP vec2(1., -1.)
 
       uniform vec3 volumeColor;
@@ -256,13 +265,13 @@ function MagicMarbleMaterial({ roughness, color, texture, isSphere }) {
 
     ${shader.fragmentShader}`;
 
-     shader.fragmentShader = shader.fragmentShader.replace(
-      /void main\(\) {/,
-      (match) =>
-        `${
-          sNoiseFuncs
-          /* glsl */
-        }
+      shader.fragmentShader = shader.fragmentShader.replace(
+        /void main\(\) {/,
+        (match) =>
+          `${
+            sNoiseFuncs
+            /* glsl */
+          }
 
 
       /**
@@ -278,11 +287,14 @@ function MagicMarbleMaterial({ roughness, color, texture, isSphere }) {
         float totalVolume = 0.0;
         vec2 uv2 = vUv;
 
-        for (int i = 0; i < iterations; ++i) {
+        for (int i = 0; i < 48; ++i) {
+            if (i >= iterations) {
+                break;
+            }
             vec2 uv = uv2;
             float s = snoise(vec2(uv.x * 1.0 + time * 10.0, uv.y * 1.3 + time * 10.0));
             uv *= 1.0 + s * 100.0;
-            float heightMapVal = texture(heightVolumeMap, uv).r;
+            float heightMapVal = texture2D(heightVolumeMap, uv).r;
             float height = length(p);
             float cutoff = 1.0 - float(i) * perIteration;
             float slice = smoothstep(cutoff, cutoff + smoothing, heightMapVal);
@@ -301,11 +313,11 @@ function MagicMarbleMaterial({ roughness, color, texture, isSphere }) {
         return volumeColor.rgb;
     }
       ${match}`,
-    );
+      );
 
-    shader.fragmentShader = shader.fragmentShader.replace(
-      /vec4 diffuseColor.*;/,
-      `
+      shader.fragmentShader = shader.fragmentShader.replace(
+        /vec4 diffuseColor.*;/,
+        `
       vec2 repeat = vec2(uRepeats.x, uRepeats.y);
       float animationSpeed = uUseTextAnimation ? uTime * uTextSpeed * 0.5: 0.0;
       vec2 uv = fract(animationSpeed + vUv * repeat);
@@ -317,8 +329,10 @@ function MagicMarbleMaterial({ roughness, color, texture, isSphere }) {
       vec4 sphereColor = vec4(rgb, 1.0);
       vec4 textColor =  vec4(0.0, 0.0, 0.0, 1.0);
       vec4 diffuseColor = mix(sphereColor, textColor, step(0.5, textureColor.r));`,
-    );
-  };
+      );
+    },
+    [uniforms],
+  );
 
-  return <meshStandardMaterial roughness={roughness} onBeforeCompile={onBeforeCompile} customProgramCacheKey={() => onBeforeCompile.toString()} />;
+  return <meshStandardMaterial roughness={roughness} onBeforeCompile={onBeforeCompile} customProgramCacheKey={() => 'magic-marble-material-v1'} />;
 }

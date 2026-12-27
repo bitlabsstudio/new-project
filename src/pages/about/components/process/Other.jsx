@@ -54,7 +54,7 @@ const Other = memo(({ setPortals }) => {
         shapesRef.current.forEach((shapeRef, index) => {
           if (shapeRef) {
             gsap.set(shapeRef, {
-              xPercent: -100,
+              xPercent: index === 0 ? 0 : -100,
             });
             gsap.timeline({
               scrollTrigger: {
