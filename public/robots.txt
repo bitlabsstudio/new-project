@@ -1,0 +1,9 @@
+# *
+User-agent: *
+Allow: /
+
+# Host
+Host: https://github.com/rmuneeb-dev
+
+# Sitemaps
+Sitemap: https://github.com/rmuneeb-dev/sitemap.xml
